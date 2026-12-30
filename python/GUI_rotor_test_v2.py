@@ -138,7 +138,6 @@ single_test=1
 ##################
 packat_num=4096
 adc_state=0
-total_packByte=0
 num_ch=8  ## 16bit chanal number
 rec_8bit_len = 8192 * 4
 rec_u16buff = 20 * rec_8bit_len * [0]
@@ -146,6 +145,8 @@ rec_u16buffch2 = 20 * rec_8bit_len * [0]
 rec_u16buffch3 = 20 * rec_8bit_len * [0]
 samplingtime = 5
 fsampling = 10
+# The first idle poll must advertise the acquisition length before the GUI is online.
+total_packByte = max(1, int(samplingtime * 1000 * fsampling / (rec_8bit_len / (num_ch * 2))))
 samplingFrequency = fsampling * 1000
 vib_cutoff_freq_filter=100
 motor_state=0
@@ -2457,7 +2458,7 @@ link_epoch = 0
 capture_id = 0
 
 
-def read_reply(client, expected, size):
+def read_reply(client, size):
     import struct
     import time
     deadline = time.monotonic() + LINK_TIMEOUT
@@ -2472,9 +2473,9 @@ def read_reply(client, expected, size):
             raise ConnectionError("FPGA closed the connection")
         frame.extend(chunk)
     first, second, status = struct.unpack_from("<HHH", frame, size)
-    if not frame.endswith(b"end") or first != expected or second != expected:
-        raise ValueError("Invalid FPGA frame or sequence number")
-    return frame, status
+    if not frame.endswith(b"end"):
+        raise ValueError("Invalid FPGA frame terminator")
+    return frame, first, second, status
 
 
 def thread2():
@@ -2487,6 +2488,7 @@ def thread2():
     while True:
         try:
             with socket.create_connection(("192.168.1.10", 7), timeout=LINK_TIMEOUT) as client:
+                mismatch_since = None
                 while True:
                     with link_lock:
                         seq, count, generation = packat_num, total_packByte, capture_id
@@ -2499,10 +2501,23 @@ def thread2():
                                    y_state, 7, 8, 9, 8, 9, 10, 11, 12, 13]
                     client.settimeout(LINK_TIMEOUT)
                     client.sendall(json.dumps({"a": cmd}).encode())
-                    frame, status = read_reply(client, seq, rec_8bit_len)
+                    frame, first, second, status = read_reply(client, rec_8bit_len)
                     with link_lock:
                         if generation != capture_id or seq != packat_num:
                             continue  # Response to a poll issued before the new acquisition.
+                        # 4096 is an idle poll, not a sample index. Some controllers
+                        # return the last sample index in both fields during idle.
+                        idle = seq == 4096 and not adc_state
+                        if first != second or (not idle and first != seq):
+                            # Retry the same index on the same socket. Do not publish
+                            # status or any samples from an out-of-order response.
+                            now = time.monotonic()
+                            if mismatch_since is None:
+                                mismatch_since = now
+                            elif now - mismatch_since >= LINK_TIMEOUT:
+                                raise ValueError(f"FPGA sequence stalled: requested {seq}, received {first}/{second}")
+                            continue
+                        mismatch_since = None
                         if seq < count and adc_state == 1:
                             stride = num_ch * 2
                             samples = rec_8bit_len // stride
