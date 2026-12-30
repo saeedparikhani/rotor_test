@@ -686,12 +686,24 @@ def thread1():
                 self.timer.setInterval(100)
                 self.seen_link_epoch = 0
                 self.sync_input = True
-                self.link_banner = QtWidgets.QLabel(
-                    "Connection error\nPlease restart program", self.centralwidget)
-                self.link_banner.setAlignment(QtCore.Qt.AlignCenter)
+                self.dismissed_link_epoch = None
+                self.link_banner = QtWidgets.QFrame(self.centralwidget)
+                self.link_banner.setObjectName("connectionBanner")
                 self.link_banner.setStyleSheet(
-                    "background-color: #b51426; color: white; border-radius: 16px;"
-                    "padding: 30px 48px; font: bold 32px Tahoma;")
+                    "#connectionBanner {background-color: #b51426; border-radius: 16px;}"
+                    "#connectionBanner QLabel {color: white; background: transparent;"
+                    "font: bold 32px Tahoma;}"
+                    "#connectionBanner QPushButton {background: white; color: #971121;"
+                    "font: bold 16pt Tahoma; padding: 6px 26px; border-radius: 6px;}")
+                link_layout = QtWidgets.QVBoxLayout(self.link_banner)
+                link_layout.setContentsMargins(40, 24, 40, 24)
+                link_layout.setSpacing(16)
+                self.link_title = QtWidgets.QLabel()
+                self.link_title.setAlignment(QtCore.Qt.AlignCenter)
+                link_layout.addWidget(self.link_title)
+                link_cancel = QtWidgets.QPushButton("Cancel")
+                link_cancel.clicked.connect(self.dismiss_connection_error)
+                link_layout.addWidget(link_cancel, 0, QtCore.Qt.AlignCenter)
                 self.link_banner.hide()
                 self.timer.timeout.connect(self.update)
                 self.timer.start()
@@ -1819,12 +1831,16 @@ def thread1():
                 else:
                     return arr  # اگر کوتاه بود، دست نمی‌زنیم
 
+            def dismiss_connection_error(self):
+                self.dismissed_link_epoch = self.seen_link_epoch
+                self.link_banner.hide()
+
             def update(self):
                 with link_lock:
-                    if link_failures:
+                    if link_failures and self.dismissed_link_epoch != link_epoch:
                         title = ("Connection error\nPlease restart program"
                                  if link_failures >= LINK_WARNING_AFTER else "Connection lost")
-                        self.link_banner.setText(title + "\nContactor state unknown")
+                        self.link_title.setText(title)
                         self.link_banner.adjustSize()
                         self.link_banner.move(self.centralwidget.rect().center()
                                               - self.link_banner.rect().center())
