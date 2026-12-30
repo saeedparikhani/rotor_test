@@ -1,3 +1,67 @@
+import json
+import math
+import os
+import tempfile
+import zlib
+from pathlib import Path
+
+PROGRAM_DIR = Path(__file__).resolve().parent / "setting"
+LIMIT_KEYS = ("mink", "maxk", "vmin", "vmax")
+
+
+def program_path(slot):
+    return PROGRAM_DIR / f"program_{slot:02d}.txt"
+
+
+def program_check(data):
+    raw = json.dumps(data, ensure_ascii=False, sort_keys=True, allow_nan=False,
+                     separators=(",", ":")).encode("utf-8")
+    return zlib.crc32(raw)
+
+
+def validate_program(data, slot):
+    if (not isinstance(data, dict) or data.get("version") != 1
+            or data.get("program_index") != slot):
+        raise ValueError("Wrong program number or version.")
+    name = data.get("program_name")
+    if not isinstance(name, str) or not name.strip() or len(name) > 30:
+        raise ValueError("Enter a program name (1–30 characters).")
+    limits = data.get("settings")
+    if not isinstance(limits, dict) or any(
+            type(limits.get(k)) not in (int, float) or not math.isfinite(limits[k])
+            for k in LIMIT_KEYS):
+        raise ValueError("Enter four finite numeric limits.")
+    if limits["mink"] >= limits["maxk"] or limits["vmin"] >= limits["vmax"]:
+        raise ValueError("Kmin must be below Kmax and Vmin below Vmax.")
+
+
+def read_program(slot):
+    try:
+        text = program_path(slot).read_text(encoding="utf-8-sig")
+    except FileNotFoundError:
+        return None
+    data = json.loads(text)
+    validate_program(data, slot)
+    if data.pop("check_value", None) != program_check(data):
+        raise ValueError("Program checksum mismatch.")
+    return data
+
+
+def write_program(slot, name, limits):
+    data = dict(version=1, program_index=slot, program_name=name.strip(), settings=limits)
+    validate_program(data, slot)
+    data["check_value"] = program_check(data)
+    PROGRAM_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=PROGRAM_DIR, delete=False)
+    try:
+        with tmp:
+            json.dump(data, tmp, ensure_ascii=False, indent=2, allow_nan=False)
+        os.replace(tmp.name, program_path(slot))
+    finally:
+        if os.path.exists(tmp.name):
+            os.unlink(tmp.name)
+
+
 from PyQt5 import QtCore, QtGui, QtWidgets
 ########################################################33
 import matplotlib.pyplot as plotter
@@ -882,7 +946,7 @@ def thread1():
                 font.setItalic(True)
                 self.label_n.setFont(font)
 
-                # Reserve ten slots for future setup names. Selection is display-only.
+                # Reserve ten slots for future setup names. Limits are stored independently of the test logic.
                 self.setup_names = [""] * 10
                 class SetupComboBox(QtWidgets.QComboBox):
                     def wheelEvent(self, event):
@@ -993,6 +1057,35 @@ def thread1():
                 ####
 
                 #######
+
+                self.program_editor = QtWidgets.QWidget(self.tab2)
+                self.program_editor.setGeometry(int(75*self.winx_pro), 110,
+                                                int(820*self.winx_pro), int(300*self.winy_pro))
+                self.program_editor.setStyleSheet(
+                    "QLabel, QLineEdit {font: bold 16pt 'Tahoma'; color: #123954;}"
+                    "QLineEdit {background: white; border: 2px solid #78aecf;"
+                    "border-radius: 6px; padding: 6px;}")
+                grid = QtWidgets.QGridLayout(self.program_editor)
+                self.program_title = QtWidgets.QLabel()
+                grid.addWidget(self.program_title, 0, 0, 1, 2)
+                self.program_name = QtWidgets.QLineEdit()
+                self.program_name.setMaxLength(30)
+                self.program_name.setPlaceholderText("Program name (up to 30 characters)")
+                grid.addWidget(self.program_name, 0, 2, 1, 3)
+                self.limit_inputs = {}
+                for n, key in enumerate(LIMIT_KEYS):
+                    edit = QtWidgets.QLineEdit()
+                    edit.setAlignment(QtCore.Qt.AlignCenter)
+                    self.limit_inputs[key] = edit
+                    row, col = 1 + n // 2, 3 * (n % 2)
+                    grid.addWidget(QtWidgets.QLabel(("Kmin", "Kmax", "Vmin", "Vmax")[n]), row, col)
+                    grid.addWidget(edit, row, col + 1)
+                for row, symbol in ((1, "K"), (2, "V")):
+                    grid.addWidget(QtWidgets.QLabel(f"  <  {symbol}  <  "), row, 2)
+                grid.setColumnStretch(1, 1)
+                grid.setColumnStretch(4, 1)
+                for slot in range(1, 11):
+                    self.refresh_program(slot)
 
                 self.result_list = QListWidget(self.tab2)
                 self.result_list.setGeometry(QtCore.QRect(int(self.winx_pro * 1160), int(self.winy_pro * 500),
@@ -2020,10 +2113,58 @@ def thread1():
 
                 with open("cer.txt", "w") as f:
                     f.write(str(self.good_cnt))
+            def refresh_program(self, slot):
+                try:
+                    data = read_program(slot)
+                except (OSError, ValueError, OverflowError) as exc:
+                    self.setup_combo.setItemText(slot-1, f"setup{slot}: [invalid]")
+                    self.setup_combo.setItemData(slot-1, str(exc), QtCore.Qt.ToolTipRole)
+                    return None
+                name = data["program_name"] if data else ""
+                self.setup_names[slot-1] = name
+                self.setup_combo.setItemText(slot-1, f"setup{slot}: {name}")
+                self.setup_combo.setItemData(slot-1, "", QtCore.Qt.ToolTipRole)
+                return data
+
             def back2_click(self):
+                box = QtWidgets.QMessageBox
+                slot = self.edit_slot
+                answer = box.question(self.tab2, "Program settings",
+                                      f"Save changes to setup{slot}?",
+                                      box.Save | box.Discard | box.Cancel, box.Cancel)
+                if answer == box.Save:
+                    try:
+                        limits = {key: float(edit.text().strip().replace(",", ".").replace("٫", "."))
+                                  for key, edit in self.limit_inputs.items()}
+                        write_program(slot, self.program_name.text(), limits)
+                    except (ValueError, OSError, OverflowError) as exc:
+                        box.warning(self.tab2, "Cannot save program", str(exc))
+                        return
+                    if self.refresh_program(slot) is None:
+                        box.warning(self.tab2, "Program settings", "Cannot verify saved program.")
+                        return
+                elif answer != box.Discard:
+                    return
                 self.tabWidget.setCurrentIndex(0)
+
             def set1_click(self):
+                slot = self.setup_combo.currentData()
+                self.edit_slot = slot
+                data = self.refresh_program(slot)
+                error = self.setup_combo.itemData(slot-1, QtCore.Qt.ToolTipRole)
+                if error:
+                    box = QtWidgets.QMessageBox
+                    if box.warning(self.tab1, "Invalid program",
+                                   f"{error}\nOpen a blank form? Saving will replace {program_path(slot).name}.",
+                                   box.Yes | box.No, box.No) != box.Yes:
+                        return
+                self.program_title.setText(f"Setup {slot}  /  Name")
+                self.program_name.setText(data["program_name"] if data else "")
+                for key, edit in self.limit_inputs.items():
+                    edit.setText(str(data["settings"][key]) if data else "")
                 self.tabWidget.setCurrentIndex(1)
+                self.program_name.setFocus()
+
             def startclick(self):
                 global packat_num,adc_state,motor_state
                 #print('dataloger_begin')
