@@ -684,6 +684,15 @@ def thread1():
                 #####################################################################
                 self.timer = QtCore.QTimer()
                 self.timer.setInterval(100)
+                self.seen_link_epoch = 0
+                self.sync_input = True
+                self.link_banner = QtWidgets.QLabel(
+                    "Connection error\nPlease restart program", self.centralwidget)
+                self.link_banner.setAlignment(QtCore.Qt.AlignCenter)
+                self.link_banner.setStyleSheet(
+                    "background-color: #b51426; color: white; border-radius: 16px;"
+                    "padding: 30px 48px; font: bold 32px Tahoma;")
+                self.link_banner.hide()
                 self.timer.timeout.connect(self.update)
                 self.timer.start()
 
@@ -1811,6 +1820,37 @@ def thread1():
                     return arr  # اگر کوتاه بود، دست نمی‌زنیم
 
             def update(self):
+                with link_lock:
+                    if link_failures >= LINK_WARNING_AFTER:
+                        self.link_banner.adjustSize()
+                        self.link_banner.move(self.centralwidget.rect().center()
+                                              - self.link_banner.rect().center())
+                        self.link_banner.show()
+                        self.link_banner.raise_()
+                    elif link_ready:
+                        self.link_banner.hide()
+                    if self.seen_link_epoch != link_epoch:
+                        self.seen_link_epoch = link_epoch
+                        self.sync_input = True
+                        self.start_delay = self.delay_cnt = self.next_mstate = 0
+                        self.test_mstate = self.k1_stop_b
+                        self.test_mode = self.fft_displaymode = 0
+                        self.y_statelist[:] = [0] * len(self.y_statelist)
+                        self.reset_readings()
+                        self.Progressbar.setValue(0)
+                        self.lock_setup(False)
+                        for curve in (self.data_linew16, self.data_linew17, self.data_linew18):
+                            curve.clear()
+                    self.pushButton_setting.setEnabled(link_ready)
+                    if not link_ready:
+                        return
+                    if self.sync_input:
+                        self.pre_input_state = ~(packat_data1 >> 8) & 1
+                        self.update_status_label(self.pre_input_state)
+                        self.sync_input = False
+                    self.update_connected()
+
+            def update_connected(self):
                 # print(self.test_state)
                 global adc_sel, testPower,rotor_Eccentric,rotor_d_ok, pwm_set, samplingtime, samplingFrequency, adcpack_size, x_state, receive_finish
                 global psamling_cnt, psamling_cnt_pre, max_samlepack, max_samlepack_pre,total_packByte,packat_num,adc_state,fsampling,rec_8bit_len
@@ -1961,7 +2001,8 @@ def thread1():
 
                 if numb1<1:
                     numb1=1
-                total_packByte=numb1
+                if not adc_state and receive_finish != 1:
+                    total_packByte=numb1
 
                 if adc_state==1 or (packat_num > 0 and packat_num<total_packByte):
                     self.Progressbar.setMaximum(total_packByte)
@@ -2280,15 +2321,18 @@ def thread1():
                 self.program_name.setFocus()
 
             def startclick(self):
-                global packat_num,adc_state,motor_state
-                self.lock_setup(True)
-                if self.test_mode == 0:
-                    self.reset_readings()
-                motor_state=1
-                if adc_state==0 or 1==1:
-                    packat_num=0
-                    adc_state=1
-                    #self.first_graphicsView.clear()
+                global packat_num, adc_state, motor_state, capture_id, receive_finish, total_packByte
+                with link_lock:
+                    if not link_ready or self.seen_link_epoch != link_epoch or self.sync_input:
+                        return
+                    self.lock_setup(True)
+                    if self.test_mode == 0:
+                        self.reset_readings()
+                    capture_id += 1
+                    total_packByte = max(1, int(self.user_samplingtime * 1000 * fsampling
+                                               / (rec_8bit_len / (num_ch * 2))))
+                    receive_finish = packat_num = 0
+                    motor_state = adc_state = 1
 
             def stopclick(self):
                 if x_state[5] == 0 and self.test_state != self.dc_intA:
@@ -2387,139 +2431,86 @@ def thread1():
 
 
 ########################################################3
-def thread2():
-    import socket
-    import json
+LINK_TIMEOUT = 2.0
+LINK_RETRY_DELAY = 1.0
+LINK_WARNING_AFTER = 3
+link_lock = thread.RLock()
+link_ready = False
+link_failures = 0
+link_epoch = 0
+capture_id = 0
+
+
+def read_reply(client, expected, size):
+    import struct
     import time
+    deadline = time.monotonic() + LINK_TIMEOUT
+    frame = bytearray()
+    while len(frame) < size + 256:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("FPGA reply timeout")
+        client.settimeout(remaining)
+        chunk = client.recv(size + 256 - len(frame))
+        if not chunk:
+            raise ConnectionError("FPGA closed the connection")
+        frame.extend(chunk)
+    first, second, status = struct.unpack_from("<HHH", frame, size)
+    if not frame.endswith(b"end") or first != expected or second != expected:
+        raise ValueError("Invalid FPGA frame or sequence number")
+    return frame, status
 
-    global packat_num, total_packByte, adc_state, rec_8bit_len, rec_u16buff
-    global receive_finish, rec_u16buffch2, rec_u16buffch3, motor_state, packat_data1, y_state
-    global num_ch
 
-    # تابع اتصال با Auto-Reconnect
-    def connect():
-        while True:
-            try:
-                print("Connecting to FPGA...")
-                client = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-                client.settimeout(2.0)  # جلوگیری از گیر کردن روی recv
-                client.connect(("192.168.1.10", 7))
-                print("Connected.")
-                return client
-            except Exception as e:
-                print("Connection failed:", e)
-                time.sleep(1)
-
-    client = connect()
+def thread2():
+    import time
+    import socket
+    import struct
+    global packat_num, adc_state, receive_finish, motor_state, packat_data1, y_state
+    global link_ready, link_failures, link_epoch
 
     while True:
-        # ارسال فرمان به FPGA
         try:
-            buff = [packat_num, adc_state, (total_packByte + 2),
-                    motor_state, motor_state + 1, y_state,
-                    7, 8, 9, 8, 9, 10, 11, 12, 13]
-
-            d2 = json.dumps({"a": buff})
-            client.sendall(d2.encode())
-        except Exception as e:
-            print("Send failed:", e)
-            client.close()
-            client = connect()
-            continue
-
-        # دریافت بسته‌ها تا رسیدن به 'end' یا تایم‌اوت
-        pack_cnt = 0
-        packets = []
-        start_time = time.time()
-
-        while True:
-            # تایم‌اوت برای دریافت end
-            if time.time() - start_time > 2.0:
-                print("Timeout: no END received, reconnecting...")
-                client.close()
-                client = connect()
-                pack_cnt = 0
-                packets = []
-                break
-
-            try:
-                packet = client.recv(5000000)
-            except Exception as e:
-                print("Recv failed:", e)
-                client.close()
-                client = connect()
-                pack_cnt = 0
-                packets = []
-                break
-
-            if not packet:
-                print("Empty packet, reconnecting...")
-                client.close()
-                client = connect()
-                pack_cnt = 0
-                packets = []
-                break
-
-            packets.append(packet)
-            pack_cnt += 1
-
-            # تشخیص پایان بسته: 'end'
-            rec_len = len(packet)
-            if rec_len >= 3 and \
-               chr(packet[rec_len - 3]) == 'e' and \
-               chr(packet[rec_len - 2]) == 'n' and \
-               chr(packet[rec_len - 1]) == 'd':
-                # اگر تعداد بسته‌ها خیلی زیاد شد، هشدار بده
-                if pack_cnt > 10:
-                    print("ethernet speed warning, pack_cnt =", pack_cnt)
-                break
-
-        # اگر هیچ بستهٔ معتبری نداشتیم، برو iteration بعدی
-        if len(packets) == 0:
-            continue
-
-        # ترکیب همهٔ packetها مثل str1 قبلی
-        data = b''.join(packets)
-        reclen = len(data)
-
-        # طول باید مطابق انتظار باشد
-        if reclen != rec_8bit_len + 256:
-            print("Wrong packet size:", reclen, "expected:", rec_8bit_len + 256)
-            continue
-
-        # استخراج شمارهٔ بسته و دادهٔ کنترلی
-        packat_numtest1 = data[rec_8bit_len] | (data[rec_8bit_len + 1] << 8)
-        packat_numtest2 = data[rec_8bit_len + 2] | (data[rec_8bit_len + 3] << 8)
-        packat_data1 = data[rec_8bit_len + 4] | (data[rec_8bit_len + 5] << 8)
-
-        num_ch_byte = num_ch * 2
-
-        # بررسی اینکه این بسته واقعاً برای همین packat_num است
-        if packat_numtest1 != packat_num or packat_numtest2 != packat_num:
-            #print("Packet mismatch:", packat_numtest1, packat_numtest2, "expected:", packat_num)
-            aa=1
-            continue
-
-        # اگر هنوز در محدودهٔ total_packByte هستیم، داده‌ها را ذخیره کن
-        if packat_num < total_packByte:
-            for i in range(0, rec_8bit_len, num_ch_byte):
-                idx = int(i / num_ch_byte) + (packat_num * int(rec_8bit_len / num_ch_byte))
-
-                rec_u16buff[idx]   = data[i + 12] | (data[i + 13] << 8)
-                rec_u16buffch2[idx] = data[i + 14] | (data[i + 15] << 8)
-                rec_u16buffch3[idx] = data[i + 8]  | (data[i + 9]  << 8)
-
-            packat_num += 1
-            receive_finish = 1
-
-        elif packat_num == total_packByte:
-            if adc_state == 1:
-                # اینجا می‌توانی پردازش نهایی را انجام بدهی
-                pass
-            adc_state = 0
-
-        # فقط برای دیباگ
-        # print("len=", reclen, "pack_num=", packat_num, "rec_u16buff[0]=", rec_u16buff[0])
+            with socket.create_connection(("192.168.1.10", 7), timeout=LINK_TIMEOUT) as client:
+                while True:
+                    with link_lock:
+                        seq, count, generation = packat_num, total_packByte, capture_id
+                        cmd = [seq, adc_state, count + 2, motor_state, motor_state + 1,
+                               y_state, 7, 8, 9, 8, 9, 10, 11, 12, 13]
+                    client.settimeout(LINK_TIMEOUT)
+                    client.sendall(json.dumps({"a": cmd}).encode())
+                    frame, status = read_reply(client, seq, rec_8bit_len)
+                    with link_lock:
+                        if generation != capture_id or seq != packat_num:
+                            continue  # Response to a poll issued before the new acquisition.
+                        if seq < count and adc_state == 1:
+                            stride = num_ch * 2
+                            samples = rec_8bit_len // stride
+                            start = seq * samples
+                            stop = start + samples
+                            if stop > min(map(len, (rec_u16buff, rec_u16buffch2, rec_u16buffch3))):
+                                raise ValueError("Capture exceeds channel buffer capacity")
+                            words = struct.unpack_from("<%dH" % (rec_8bit_len // 2), frame)
+                            rec_u16buff[start:stop] = words[6::num_ch]
+                            rec_u16buffch2[start:stop] = words[7::num_ch]
+                            rec_u16buffch3[start:stop] = words[4::num_ch]
+                            packat_num += 1
+                            receive_finish = 1
+                        elif seq == count:
+                            adc_state = 0
+                        packat_data1 = status
+                        link_ready = True
+                        link_failures = 0
+        except (OSError, ValueError, struct.error) as error:
+            with link_lock:
+                if link_ready:
+                    link_epoch += 1
+                link_ready = False
+                link_failures += 1
+                # No capture ID on the wire: never splice two TCP sessions.
+                packat_num = 4096
+                adc_state = motor_state = receive_finish = y_state = 0
+            print("Ethernet retry", link_failures, error)
+            time.sleep(LINK_RETRY_DELAY)
 
 
 t1 = thread.Thread(target=thread1)
