@@ -881,6 +881,29 @@ def thread1():
                 font.setBold(True)
                 font.setItalic(True)
                 self.label_n.setFont(font)
+
+                # Reserve ten slots for future setup names. Selection is display-only.
+                self.setup_names = [""] * 10
+                self.setup_combo = QtWidgets.QComboBox(self.tab1)
+                self.setup_combo.setGeometry(
+                    int(self.winx_pro * 80), int(self.winy_pro * 80),
+                    int(self.winx_pro * 350), int(self.winy_pro * 36))
+                self.setup_combo.setAccessibleName("Test setup")
+                self.setup_combo.setLayoutDirection(QtCore.Qt.LeftToRight)
+                self.setup_combo.setMaxVisibleItems(10)
+                self.setup_combo.setMinimumContentsLength(len("setup10: ") + 30)
+                setup_font = QtGui.QFont("Consolas")
+                setup_font.setPixelSize(max(10, int(13 * self.winx_pro)))
+                self.setup_combo.setFont(setup_font)
+                self.setup_combo.setStyleSheet(
+                    "QComboBox {background-color: #eef7ff; color: #123954; padding-left: 6px;}"
+                    "QComboBox QAbstractItemView {background-color: white; color: #123954;"
+                    "selection-background-color: #c4e6f5; selection-color: #123954;}"
+                )
+                for slot, name in enumerate(self.setup_names, start=1):
+                    self.setup_combo.addItem(f"setup{slot}: {name[:30]}", slot)
+                self.setup_combo.setCurrentIndex(0)
+
                 ####
 
 
