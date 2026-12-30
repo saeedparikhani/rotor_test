@@ -9,6 +9,26 @@ PROGRAM_DIR = Path(__file__).resolve().parent / "setting"
 LIMIT_KEYS = ("mink", "maxk", "vmin", "vmax")
 
 
+def read_last_program():
+    try:
+        slot = int((PROGRAM_DIR / "last_program.txt").read_text(encoding="utf-8-sig").strip())
+    except (OSError, ValueError):
+        return 1
+    return slot if 1 <= slot <= 10 else 1
+
+
+def save_last_program(slot):
+    PROGRAM_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = tempfile.NamedTemporaryFile(mode="w", encoding="ascii", dir=PROGRAM_DIR, delete=False)
+    try:
+        with tmp:
+            tmp.write(str(slot))
+        os.replace(tmp.name, PROGRAM_DIR / "last_program.txt")
+    finally:
+        if os.path.exists(tmp.name):
+            os.unlink(tmp.name)
+
+
 def program_path(slot):
     return PROGRAM_DIR / f"program_{slot:02d}.txt"
 
@@ -972,7 +992,7 @@ def thread1():
                 )
                 for slot, name in enumerate(self.setup_names, start=1):
                     self.setup_combo.addItem(f"setup{slot}: {name[:30]}", slot)
-                self.setup_combo.setCurrentIndex(0)
+                self.setup_combo.setCurrentIndex(read_last_program() - 1)
 
                 ####
 
@@ -1142,7 +1162,8 @@ def thread1():
                     self.status_lbl.setText("STOP")
                     self.status_lbl.setStyleSheet("background-color: blue; color: white; font-weight: bold;")
             def select_setup(self, index=None):
-                data = self.refresh_program(self.setup_combo.currentData())
+                slot = self.setup_combo.currentData()
+                data = self.refresh_program(slot)
                 self.setup_limits = data["settings"] if data else None
                 self.min_pow = self.setup_limits["mink"] if data else None
                 self.max_pow = self.setup_limits["maxk"] if data else None
@@ -1154,6 +1175,12 @@ def thread1():
                     self.start_delay = 0
                     # Let the main window finish opening before the first warning.
                     QtCore.QTimer.singleShot(0, self.warn_invalid_setup)
+                try:
+                    save_last_program(slot)
+                    self.setup_combo.setToolTip("")
+                except OSError as exc:
+                    self.setup_combo.setToolTip(f"Could not save last setup: {exc}")
+                    print(f"Could not save last setup: {exc}")
 
             def warn_invalid_setup(self):
                 if self.setup_limits is not None or self.setup_warning.isVisible():
