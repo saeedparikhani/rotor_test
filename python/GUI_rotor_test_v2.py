@@ -586,7 +586,7 @@ def thread1():
                 self.y_statelist=8*[0]
                 self.y_state_timer=0
                 self.sen_gain=1.526e-4
-                self.volt_gain = .01045
+                self.volt_gain = 0.01161111
                 self.curr_gain=1.353e-4*1.9
                 self.adc_state=0
                 self.start_delay=0
