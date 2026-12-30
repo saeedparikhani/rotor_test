@@ -1154,6 +1154,7 @@ def thread1():
                 self.setup_warning.setWindowTitle("Invalid setup")
                 self.setup_warning.setStandardButtons(QtWidgets.QMessageBox.Close)
                 self.setup_warning.setTextFormat(QtCore.Qt.PlainText)
+                self.result_slot = None
                 self.setup_combo.currentIndexChanged.connect(self.select_setup)
                 self.select_setup()
 
@@ -1209,9 +1210,9 @@ def thread1():
                 self.setup_limits = data["settings"] if data else None
                 self.min_pow = self.setup_limits["mink"] if data else None
                 self.max_pow = self.setup_limits["maxk"] if data else None
-                for curve in (self.data_linew16, self.data_linew17, self.data_linew18):
-                    curve.clear()
-                self.reset_readings()
+                # The last result keeps its original limits until a new test starts.
+                if self.result_slot is None:
+                    self.reset_readings()
                 self.setup_warning.close()
                 if self.setup_limits is None:
                     self.start_delay = 0
@@ -1237,6 +1238,9 @@ def thread1():
                 self.setup_warning.open()
 
             def reset_readings(self):
+                self.result_slot = None
+                for curve in (self.data_linew16, self.data_linew17, self.data_linew18):
+                    curve.clear()
                 self.P_min_220 = self.vrms_trimmed = None
                 self.update_status_2label(0)
 
@@ -1282,6 +1286,10 @@ def thread1():
                 self.settings_button.setEnabled(not locked)
 
             def update_status_2label(self, value):
+                if value:
+                    if self.result_slot is not None:
+                        return
+                    self.result_slot = self.setup_combo.currentData()
                 self.show_ranges(final=value != 0)
                 if value == 0:
                     self.status_2lbl.setText(" ")
@@ -1290,7 +1298,7 @@ def thread1():
                     self.y_statelist[5] = 0
                     self.buz_cnt = 0
                 if value == 1:
-                    self.status_2lbl.setText("good")
+                    self.status_2lbl.setText(f"GOOD · S{self.result_slot}")
                     self.status_2lbl.setStyleSheet("background-color: green; color: black; font-weight: black;")
                     self.y_statelist[4]=1
                     self.y_statelist[5] =0
@@ -1301,7 +1309,7 @@ def thread1():
                         f.write(str(self.good_cnt))
 
                 if value == 2:
-                    self.status_2lbl.setText("no go")
+                    self.status_2lbl.setText(f"NO GO · S{self.result_slot}")
                     self.status_2lbl.setStyleSheet("background-color: red; color: white; font-weight: bold;")
                     self.y_statelist[4] = 0
                     self.y_statelist[5] = 1
@@ -1854,11 +1862,12 @@ def thread1():
                         self.test_mstate = self.k1_stop_b
                         self.test_mode = self.fft_displaymode = 0
                         self.y_statelist[:] = [0] * len(self.y_statelist)
-                        self.reset_readings()
+                        # Never restore physical outputs after a link failure.
+                        self.buz_cnt = 0
+                        if self.result_slot is None:
+                            self.reset_readings()
                         self.Progressbar.setValue(0)
                         self.lock_setup(False)
-                        for curve in (self.data_linew16, self.data_linew17, self.data_linew18):
-                            curve.clear()
                     self.pushButton_setting.setEnabled(link_ready)
                     if not link_ready:
                         return
@@ -1886,7 +1895,6 @@ def thread1():
                 ####
                 if self.test_mstate == self.k3_close:
                     self.lock_setup(True)
-                    self.reset_readings()
                     self.y_statelist[1]=0 #k3
                     self.y_statelist[2] = 0  # k1
                     self.y_statelist[3] = 0  # k2
@@ -1904,7 +1912,7 @@ def thread1():
                     self.next_mstate = self.k3_close_c
                     self.test_mstate = self.delay_state
                 if self.test_mstate == self.k3_close_c:
-                    self.startclick()
+                    self.startclick(automatic=True)
                     self.test_mstate = self.k3_close_d
                 if self.test_mstate == self.k3_close_d:
                     self.test_mstate = self.k3_close_d
@@ -1944,7 +1952,7 @@ def thread1():
                     self.next_mstate =  self.k1_close_b
                     self.test_mstate = self.delay_state
                 if self.test_mstate == self.k1_close_b:
-                    self.startclick()
+                    self.startclick(automatic=True)
                     self.first_graphicsView.setYRange(-2, 40)
                     self.test_mstate = self.k1_close_c
 
@@ -2043,10 +2051,8 @@ def thread1():
                             and self.test_mstate == self.k1_stop_b
                             and self.tabWidget.currentIndex() == 0 and self.setup_combo.isEnabled()):
                         self.lock_setup(True)
-                        self.y_statelist[4] = 0
-                        self.y_statelist[5] = 0
-                        self.buz_cnt = 0
-                        self.start_delay=10;
+                        self.reset_readings()
+                        self.start_delay = 10
 
                 if self.setup_limits is None:
                     self.start_delay = 0
@@ -2338,14 +2344,17 @@ def thread1():
                 self.tabWidget.setCurrentIndex(1)
                 self.program_name.setFocus()
 
-            def startclick(self):
+            def startclick(self, checked=False, *, automatic=False):
                 global packat_num, adc_state, motor_state, capture_id, receive_finish, total_packByte
                 with link_lock:
                     if not link_ready or self.seen_link_epoch != link_epoch or self.sync_input:
                         return
-                    self.lock_setup(True)
-                    if self.test_mode == 0:
+                    if not automatic:
+                        if not self.setup_combo.isEnabled():
+                            return
+                        self.test_mode = 0
                         self.reset_readings()
+                    self.lock_setup(True)
                     capture_id += 1
                     total_packByte = max(1, int(self.user_samplingtime * 1000 * fsampling
                                                / (rec_8bit_len / (num_ch * 2))))
