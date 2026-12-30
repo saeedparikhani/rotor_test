@@ -884,16 +884,21 @@ def thread1():
 
                 # Reserve ten slots for future setup names. Selection is display-only.
                 self.setup_names = [""] * 10
-                self.setup_combo = QtWidgets.QComboBox(self.tab1)
+                class SetupComboBox(QtWidgets.QComboBox):
+                    def wheelEvent(self, event):
+                        event.ignore()
+
+                self.setup_combo = SetupComboBox(self.tab1)
                 self.setup_combo.setGeometry(
                     int(self.winx_pro * 80), int(self.winy_pro * 80),
-                    int(self.winx_pro * 350), int(self.winy_pro * 36))
+                    int(self.winx_pro * 440), int(self.winy_pro * 38))
                 self.setup_combo.setAccessibleName("Test setup")
                 self.setup_combo.setLayoutDirection(QtCore.Qt.LeftToRight)
                 self.setup_combo.setMaxVisibleItems(10)
                 self.setup_combo.setMinimumContentsLength(len("setup10: ") + 30)
                 setup_font = QtGui.QFont("Consolas")
-                setup_font.setPixelSize(max(10, int(13 * self.winx_pro)))
+                setup_font.setPixelSize(max(14, int(18 * self.winx_pro)))
+                setup_font.setBold(True)
                 self.setup_combo.setFont(setup_font)
                 self.setup_combo.setStyleSheet(
                     "QComboBox {background-color: #eef7ff; color: #123954; padding-left: 6px;}"
