@@ -799,6 +799,7 @@ def thread1():
                 self.pushButton_setting.setText("setting")
                 self.pushButton_setting.setStyleSheet(buttoncss_B)
                 self.pushButton_setting.clicked.connect(self.set1_click)
+                self.settings_button = self.pushButton_setting
                 ###2
                 #######################
                 self.label_time = QtWidgets.QLabel(self.tab1)
@@ -946,7 +947,7 @@ def thread1():
                 font.setItalic(True)
                 self.label_n.setFont(font)
 
-                # Reserve ten slots for future setup names. Limits are stored independently of the test logic.
+                # Reserve ten slots for future setup names. The selected slot supplies both test ranges.
                 self.setup_names = [""] * 10
                 class SetupComboBox(QtWidgets.QComboBox):
                     def wheelEvent(self, event):
@@ -1041,10 +1042,10 @@ def thread1():
                 self.label_iresu.setHidden(False)
                 self.label_iresu.setAlignment(QtCore.Qt.AlignRight)
                 self.vrms_trimmed = None
-                if single_test == 1:
-                    self.label_iresu.setAlignment(QtCore.Qt.AlignCenter)
-                    self.label_iresu.setText("RMS: — V")
-                    self.label_iresu.setToolTip("Trimmed voltage RMS before 220 V normalization")
+                self.label_iresu.setAlignment(QtCore.Qt.AlignCenter)
+                self.label_iresu.resize(int(self.winx_pro * 310), self.label_iresu.height())
+                self.label_presu.setGeometry(int(self.winx_pro * 485), self.label_presu.y(),
+                                             int(self.winx_pro * 248), self.label_presu.height())
 
                 #####
 
@@ -1086,6 +1087,8 @@ def thread1():
                 grid.setColumnStretch(4, 1)
                 for slot in range(1, 11):
                     self.refresh_program(slot)
+                self.setup_combo.currentIndexChanged.connect(self.select_setup)
+                self.select_setup()
 
                 self.result_list = QListWidget(self.tab2)
                 self.result_list.setGeometry(QtCore.QRect(int(self.winx_pro * 1160), int(self.winy_pro * 500),
@@ -1133,6 +1136,45 @@ def thread1():
                 else:
                     self.status_lbl.setText("STOP")
                     self.status_lbl.setStyleSheet("background-color: blue; color: white; font-weight: bold;")
+            def select_setup(self, index=None):
+                data = self.refresh_program(self.setup_combo.currentData())
+                self.setup_limits = data["settings"] if data else None
+                self.min_pow = self.setup_limits["mink"] if data else None
+                self.max_pow = self.setup_limits["maxk"] if data else None
+                for curve in (self.data_linew16, self.data_linew17, self.data_linew18):
+                    curve.clear()
+                self.reset_readings()
+
+            def reset_readings(self):
+                self.P_min_220 = self.vrms_trimmed = None
+                self.update_status_2label(0)
+                self.show_ranges()
+
+            def show_ranges(self):
+                limits = self.setup_limits or {}
+                for label, low, high, value, unit in (
+                    (self.label_presu, "mink", "maxk", self.P_min_220, "W"),
+                    (self.label_iresu, "vmin", "vmax", self.vrms_trimmed, "V"),
+                ):
+                    reading = "—" if value is None or not math.isfinite(value) else f"{value:.1f}"
+                    if limits:
+                        text = f"{limits[low]} < {reading} < {limits[high]} {unit}"
+                    else:
+                        text = f"{reading} {unit} (No limits)"
+                    label.setText(text)
+                    label.setToolTip(text)
+
+            def ranges_ok(self):
+                limits = self.setup_limits
+                return bool(limits and self.P_min_220 is not None
+                            and self.vrms_trimmed is not None
+                            and limits["mink"] < self.P_min_220 < limits["maxk"]
+                            and limits["vmin"] < self.vrms_trimmed < limits["vmax"])
+
+            def lock_setup(self, locked):
+                self.setup_combo.setEnabled(not locked)
+                self.settings_button.setEnabled(not locked)
+
             def update_status_2label(self, value):
                 if value == 0:
                     self.status_2lbl.setText(" ")
@@ -1429,7 +1471,7 @@ def thread1():
 
                     #####
                     res=0
-                    if self.P_min_220 < self.max_pow and self.P_min_220 > self.min_pow :
+                    if self.ranges_ok():
                         if self.mean_curr_dc < self.max_i and self.mean_curr_dc > self.min_i:
                             if len(exceed_idx) <1:
                                 res=1
@@ -1437,7 +1479,7 @@ def thread1():
                         self.update_status_2label(1)
                     else:
                         self.update_status_2label(2)
-                    #######3
+                    self.lock_setup(False)
                     #self.y_state_timer=10
                     self.fft_displaymode = 0;
                     # self.data_linew11.setData(time,rec_buffmainadc52)
@@ -1565,7 +1607,7 @@ def thread1():
                                 self.mean_curr_dc=np.mean(curr_a)
                                 self.min_i= self.max_harm_list[16]
                                 self.max_i = self.max_harm_list[17]
-                                self.label_iresu.setText(f"{self.min_i} < {round(self.mean_curr_dc,1)} < {self.max_i}")
+                                self.label_iresu.setToolTip(f"Current: {self.min_i} < {self.mean_curr_dc:.1f} < {self.max_i}")
                                 self.fft_click()
                             if self.test_mode == 0:
 
@@ -1603,30 +1645,20 @@ def thread1():
                                 self.vrms_trimmed = None
                                 if voltage_window.size and np.isfinite(voltage_window).all():
                                     self.vrms_trimmed = float(np.sqrt(np.mean(voltage_window ** 2)))
-                                if single_test == 1:
-                                    self.label_iresu.setText(
-                                        f"RMS: {self.vrms_trimmed:.1f} V"
-                                        if self.vrms_trimmed is not None else "RMS: — V"
-                                    )
+
                                 p2p_1 = np.max(data1) - np.min(data1)
                                 self.P_min_220 = np.min(data1)
                                 #self.spinbox_data_in.setValue(P_min_220)
                                 N = len(data1)  # تعداد نمونه‌ها
                                 dt = 1.0 / samplingFrequency  # فاصله زمانی بین نمونه‌ها
 
-                                time2 = np.arange(0, N * dt, dt)  # آرایه زمان
-
-                                data1_min=N*[self.min_pow]
-
-                                data1_max = N * [self.max_pow]
+                                time2 = np.arange(N) * dt
                                 self.data_linew16.setData(time2, data1)
-                                self.data_linew17.setData(time2, data1_min)
-                                self.data_linew18.setData(time2, data1_max)
-
-                                self.min_pow = self.max_harm_list[14]
-                                self.max_pow = self.max_harm_list[15]
-                                self.ThirdـgraphicsView.setYRange(int(self.min_pow - 60), int(self.max_pow + 20))
-                                self.label_presu.setText(f"{self.min_pow} < {round(self.P_min_220,1)} < {self.max_pow}")
+                                if self.setup_limits:
+                                    self.data_linew17.setData(time2, np.full(N, self.min_pow))
+                                    self.data_linew18.setData(time2, np.full(N, self.max_pow))
+                                    self.ThirdـgraphicsView.setYRange(self.min_pow - 60, self.max_pow + 20)
+                                self.show_ranges()
                                 self.test_mstate = self.k3_stop
 
 
@@ -1710,10 +1742,8 @@ def thread1():
                         self.next_state = 0
                 ####
                 if self.test_mstate == self.k3_close:
-                    self.update_status_2label(0)
-                    self.vrms_trimmed = None
-                    if single_test == 1:
-                        self.label_iresu.setText("RMS: — V")
+                    self.lock_setup(True)
+                    self.reset_readings()
                     self.y_statelist[1]=0 #k3
                     self.y_statelist[2] = 0  # k1
                     self.y_statelist[3] = 0  # k2
@@ -1746,14 +1776,8 @@ def thread1():
                     if single_test == 1:
                         self.next_mstate = self.k1_stop
                         #####
-                        res = 0
-                        if self.P_min_220 < self.max_pow and self.P_min_220 > self.min_pow:
-                            res = 1
-                        if res == 1:
-                            self.update_status_2label(1)
-                        else:
-                            self.update_status_2label(2)
-                        #######3
+                        self.update_status_2label(1 if self.ranges_ok() else 2)
+                        self.lock_setup(False)
                         # self.y_state_timer=10
                         self.fft_displaymode = 0;
                         # self.data_linew11.setData(time,rec_buffmainadc52)
@@ -1871,7 +1895,9 @@ def thread1():
                 if (self.pre_input_state != self.input_state):
                     self.pre_input_state = self.input_state
                     self.update_status_label(self.input_state)
-                    if self.input_state ==1 and   self.test_mstate == self.k1_stop_b:
+                    if (self.input_state == 1 and self.test_mstate == self.k1_stop_b
+                            and self.tabWidget.currentIndex() == 0 and self.setup_combo.isEnabled()):
+                        self.lock_setup(True)
                         self.y_statelist[4] = 0
                         self.y_statelist[5] = 0
                         self.buz_cnt = 0
@@ -2140,7 +2166,8 @@ def thread1():
                     except (ValueError, OSError, OverflowError) as exc:
                         box.warning(self.tab2, "Cannot save program", str(exc))
                         return
-                    if self.refresh_program(slot) is None:
+                    self.select_setup()
+                    if self.setup_limits is None:
                         box.warning(self.tab2, "Program settings", "Cannot verify saved program.")
                         return
                 elif answer != box.Discard:
@@ -2167,7 +2194,9 @@ def thread1():
 
             def startclick(self):
                 global packat_num,adc_state,motor_state
-                #print('dataloger_begin')
+                self.lock_setup(True)
+                if self.test_mode == 0:
+                    self.reset_readings()
                 motor_state=1
                 if adc_state==0 or 1==1:
                     packat_num=0
