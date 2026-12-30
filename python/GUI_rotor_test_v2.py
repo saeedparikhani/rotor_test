@@ -1838,9 +1838,7 @@ def thread1():
             def update(self):
                 with link_lock:
                     if link_failures and self.dismissed_link_epoch != link_epoch:
-                        title = ("Connection error\nPlease restart program"
-                                 if link_failures >= LINK_WARNING_AFTER else "Connection lost")
-                        self.link_title.setText(title)
+                        self.link_title.setText("Connection error\nPlease restart program")
                         self.link_banner.adjustSize()
                         self.link_banner.move(self.centralwidget.rect().center()
                                               - self.link_banner.rect().center())
@@ -2452,7 +2450,6 @@ def thread1():
 ########################################################3
 LINK_TIMEOUT = 2.0
 LINK_RETRY_DELAY = 1.0
-LINK_WARNING_AFTER = 3
 link_lock = thread.RLock()
 link_ready = False
 link_failures = 0
