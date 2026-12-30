@@ -796,8 +796,11 @@ def thread1():
                 self.data_linew14 = self.second_graphicsView.plot(pen=penl11)
                 self.data_linew15 = self.second_graphicsView.plot()
                 self.data_linew16 = self.ThirdـgraphicsView.plot(pen=penl11)
-                self.data_linew17 = self.ThirdـgraphicsView.plot(pen=penl12)
-                self.data_linew18 = self.ThirdـgraphicsView.plot(pen=penl13)
+                self.data_linew17 = pg.InfiniteLine(angle=0, movable=False, pen=penl12)
+                self.data_linew18 = pg.InfiniteLine(angle=0, movable=False, pen=penl13)
+                for line in (self.data_linew17, self.data_linew18):
+                    self.ThirdـgraphicsView.addItem(line, ignoreBounds=True)
+                    line.hide()
                 self.data_linew19 = self.second_graphicsView.plot()
                 self.data_linew20 = self.second_graphicsView.plot()
                 #self.data_linew14 = self.third_graphicsView.plot(pen=penl11)
@@ -1210,9 +1213,11 @@ def thread1():
                 self.setup_limits = data["settings"] if data else None
                 self.min_pow = self.setup_limits["mink"] if data else None
                 self.max_pow = self.setup_limits["maxk"] if data else None
-                # The last result keeps its original limits until a new test starts.
                 if self.result_slot is None:
                     self.reset_readings()
+                else:
+                    self.show_ranges(final=True, notify=False)
+                self.refresh_limit_lines()
                 self.setup_warning.close()
                 if self.setup_limits is None:
                     self.start_delay = 0
@@ -1237,18 +1242,29 @@ def thread1():
                     "Select a valid setup or save new values in Setting.")
                 self.setup_warning.open()
 
+            def refresh_limit_lines(self):
+                if self.setup_limits:
+                    self.data_linew17.setValue(self.min_pow)
+                    self.data_linew18.setValue(self.max_pow)
+                    self.data_linew17.show()
+                    self.data_linew18.show()
+                    self.ThirdـgraphicsView.setYRange(self.min_pow - 60, self.max_pow + 20)
+                else:
+                    self.data_linew17.hide()
+                    self.data_linew18.hide()
+
             def reset_readings(self):
                 self.result_slot = None
-                for curve in (self.data_linew16, self.data_linew17, self.data_linew18):
-                    curve.clear()
+                self.data_linew16.clear()
+                self.refresh_limit_lines()
                 self.P_min_220 = self.vrms_trimmed = None
                 self.update_status_2label(0)
 
-            def show_ranges(self, final=False):
+            def show_ranges(self, final=False, notify=True):
                 self.voltage_banner.hide()
                 limits = self.setup_limits or {}
                 for label, low, high, value, unit in (
-                    (self.label_presu, "mink", "maxk", self.P_min_220, "W"),
+                    (self.label_presu, "mink", "maxk", self.P_min_220, "K"),
                     (self.label_iresu, "vmin", "vmax", self.vrms_trimmed, "V"),
                 ):
                     reading = "—" if value is None or not math.isfinite(value) else f"{value:.1f}"
@@ -1264,7 +1280,7 @@ def thread1():
                         label.setText(
                             f'{limits[low]} &lt; <span style="background-color:#c51024;'
                             f'color:white;font-weight:bold;">{reading}</span> &lt; {limits[high]} {unit}')
-                        if low == "vmin":
+                        if low == "vmin" and notify:
                             banner = self.voltage_banner
                             banner.adjustSize()
                             banner.move(self.tab1.rect().center() - banner.rect().center())
@@ -1769,10 +1785,7 @@ def thread1():
 
                                 time2 = np.arange(N) * dt
                                 self.data_linew16.setData(time2, data1)
-                                if self.setup_limits:
-                                    self.data_linew17.setData(time2, np.full(N, self.min_pow))
-                                    self.data_linew18.setData(time2, np.full(N, self.max_pow))
-                                    self.ThirdـgraphicsView.setYRange(self.min_pow - 60, self.max_pow + 20)
+                                self.refresh_limit_lines()
                                 self.show_ranges()
                                 self.test_mstate = self.k3_stop
 
@@ -2324,6 +2337,8 @@ def thread1():
                         return
                 elif answer != box.Discard:
                     return
+                else:
+                    self.select_setup()
                 self.tabWidget.setCurrentIndex(0)
 
             def set1_click(self):
@@ -2452,7 +2467,7 @@ def thread1():
             MainWindow = QtWidgets.QMainWindow()
             ui = Ui_MainWindow()
             ui.setupUi(MainWindow)
-            MainWindow.show()
+            MainWindow.showFullScreen()
 
             sys.exit(app.exec_())
 
