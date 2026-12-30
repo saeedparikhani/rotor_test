@@ -948,6 +948,11 @@ def thread1():
                 self.label_iresu.setText(f"{0:.1f} < {0.0:.1f} < {0:0.1f}")
                 self.label_iresu.setHidden(False)
                 self.label_iresu.setAlignment(QtCore.Qt.AlignRight)
+                self.vrms_trimmed = None
+                if single_test == 1:
+                    self.label_iresu.setAlignment(QtCore.Qt.AlignCenter)
+                    self.label_iresu.setText("RMS: — V")
+                    self.label_iresu.setToolTip("Trimmed voltage RMS before 220 V normalization")
 
                 #####
 
@@ -1470,7 +1475,18 @@ def thread1():
                                 self.first_graphicsView.setYRange(-330, 330)
                                 ##########
                                 data1 = self.moving_average(P_cycle, window=200)
-                                data1 = self.trim_edges(data1, start_trim=5000, end_trim=800)
+                                start_trim, end_trim = 5000, 800
+                                data1 = self.trim_edges(data1, start_trim=start_trim, end_trim=end_trim)
+                                # RMS of filtered voltage samples, independent of power normalization.
+                                voltage_window = rec_buffmainch22[start_trim:-end_trim]
+                                self.vrms_trimmed = None
+                                if voltage_window.size and np.isfinite(voltage_window).all():
+                                    self.vrms_trimmed = float(np.sqrt(np.mean(voltage_window ** 2)))
+                                if single_test == 1:
+                                    self.label_iresu.setText(
+                                        f"RMS: {self.vrms_trimmed:.1f} V"
+                                        if self.vrms_trimmed is not None else "RMS: — V"
+                                    )
                                 p2p_1 = np.max(data1) - np.min(data1)
                                 self.P_min_220 = np.min(data1)
                                 #self.spinbox_data_in.setValue(P_min_220)
@@ -1574,6 +1590,9 @@ def thread1():
                 ####
                 if self.test_mstate == self.k3_close:
                     self.update_status_2label(0)
+                    self.vrms_trimmed = None
+                    if single_test == 1:
+                        self.label_iresu.setText("RMS: — V")
                     self.y_statelist[1]=0 #k3
                     self.y_statelist[2] = 0  # k1
                     self.y_statelist[3] = 0  # k2
