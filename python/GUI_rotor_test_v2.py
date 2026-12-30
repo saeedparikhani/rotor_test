@@ -1087,6 +1087,11 @@ def thread1():
                 grid.setColumnStretch(4, 1)
                 for slot in range(1, 11):
                     self.refresh_program(slot)
+                self.setup_warning = QtWidgets.QMessageBox(self.tabWidget)
+                self.setup_warning.setIcon(QtWidgets.QMessageBox.Warning)
+                self.setup_warning.setWindowTitle("Invalid setup")
+                self.setup_warning.setStandardButtons(QtWidgets.QMessageBox.Close)
+                self.setup_warning.setTextFormat(QtCore.Qt.PlainText)
                 self.setup_combo.currentIndexChanged.connect(self.select_setup)
                 self.select_setup()
 
@@ -1144,6 +1149,23 @@ def thread1():
                 for curve in (self.data_linew16, self.data_linew17, self.data_linew18):
                     curve.clear()
                 self.reset_readings()
+                self.setup_warning.close()
+                if self.setup_limits is None:
+                    self.start_delay = 0
+                    # Let the main window finish opening before the first warning.
+                    QtCore.QTimer.singleShot(0, self.warn_invalid_setup)
+
+            def warn_invalid_setup(self):
+                if self.setup_limits is not None or self.setup_warning.isVisible():
+                    return
+                slot = self.setup_combo.currentData()
+                reason = self.setup_combo.itemData(slot-1, QtCore.Qt.ToolTipRole)
+                self.setup_warning.setText(
+                    f"Setup {slot} is missing or invalid. Automatic start is disabled.")
+                self.setup_warning.setInformativeText(
+                    f"{program_path(slot).name}: {reason or 'File not found.'}\n"
+                    "Select a valid setup or save new values in Setting.")
+                self.setup_warning.open()
 
             def reset_readings(self):
                 self.P_min_220 = self.vrms_trimmed = None
@@ -1895,7 +1917,8 @@ def thread1():
                 if (self.pre_input_state != self.input_state):
                     self.pre_input_state = self.input_state
                     self.update_status_label(self.input_state)
-                    if (self.input_state == 1 and self.test_mstate == self.k1_stop_b
+                    if (self.setup_limits is not None and self.input_state == 1
+                            and self.test_mstate == self.k1_stop_b
                             and self.tabWidget.currentIndex() == 0 and self.setup_combo.isEnabled()):
                         self.lock_setup(True)
                         self.y_statelist[4] = 0
@@ -1903,10 +1926,12 @@ def thread1():
                         self.buz_cnt = 0
                         self.start_delay=10;
 
-                if self.start_delay > 0:
-                    self.start_delay -=1
-                if self.start_delay==1:
-                    self.test_mstate= self.k3_close
+                if self.setup_limits is None:
+                    self.start_delay = 0
+                elif self.start_delay > 0:
+                    self.start_delay -= 1
+                    if self.start_delay == 1:
+                        self.test_mstate = self.k3_close
 
                 if self.pre_test_mode != self.test_mode :
                     self.pre_test_mode = self.test_mode
@@ -2168,7 +2193,6 @@ def thread1():
                         return
                     self.select_setup()
                     if self.setup_limits is None:
-                        box.warning(self.tab2, "Program settings", "Cannot verify saved program.")
                         return
                 elif answer != box.Discard:
                     return
