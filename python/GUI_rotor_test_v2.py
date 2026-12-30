@@ -1821,7 +1821,10 @@ def thread1():
 
             def update(self):
                 with link_lock:
-                    if link_failures >= LINK_WARNING_AFTER:
+                    if link_failures:
+                        title = ("Connection error\nPlease restart program"
+                                 if link_failures >= LINK_WARNING_AFTER else "Connection lost")
+                        self.link_banner.setText(title + "\nContactor state unknown")
                         self.link_banner.adjustSize()
                         self.link_banner.move(self.centralwidget.rect().center()
                                               - self.link_banner.rect().center())
@@ -2474,8 +2477,13 @@ def thread2():
                 while True:
                     with link_lock:
                         seq, count, generation = packat_num, total_packByte, capture_id
-                        cmd = [seq, adc_state, count + 2, motor_state, motor_state + 1,
-                               y_state, 7, 8, 9, 8, 9, 10, 11, 12, 13]
+                        # First poll of every connection must request all outputs off.
+                        if not link_ready:
+                            seq = 4096
+                            cmd = [seq, 0, count + 2, 0, 1, 0, 7, 8, 9, 8, 9, 10, 11, 12, 13]
+                        else:
+                            cmd = [seq, adc_state, count + 2, motor_state, motor_state + 1,
+                                   y_state, 7, 8, 9, 8, 9, 10, 11, 12, 13]
                     client.settimeout(LINK_TIMEOUT)
                     client.sendall(json.dumps({"a": cmd}).encode())
                     frame, status = read_reply(client, seq, rec_8bit_len)
@@ -2510,7 +2518,9 @@ def thread2():
                 packat_num = 4096
                 adc_state = motor_state = receive_finish = y_state = 0
             print("Ethernet retry", link_failures, error)
-            time.sleep(LINK_RETRY_DELAY)
+            # Try to deliver the off command immediately on the first failure.
+            if link_failures > 1:
+                time.sleep(LINK_RETRY_DELAY)
 
 
 t1 = thread.Thread(target=thread1)
