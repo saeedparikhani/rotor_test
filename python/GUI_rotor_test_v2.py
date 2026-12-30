@@ -792,8 +792,8 @@ def thread1():
                     layout = QtWidgets.QVBoxLayout(self.fft_notice)
                     layout.setContentsMargins(12, 8, 12, 8)
                     layout.setSpacing(4)
-                    heading = QtWidgets.QLabel("برای افزایش سرعت تست، FFT غیرفعال است.")
-                    guide = QtWidgets.QLabel("تست اصلی در نمودار سمت چپ انجام می‌شود.")
+                    heading = QtWidgets.QLabel("FFT is disabled to reduce test time.")
+                    guide = QtWidgets.QLabel("Main test is performed on the left graph.")
                     row = QtWidgets.QHBoxLayout()
                     row.setDirection(QtWidgets.QBoxLayout.LeftToRight)
                     arrow = QtWidgets.QLabel()
@@ -803,7 +803,7 @@ def thread1():
                     layout.addLayout(row)
                     for label in (heading, guide):
                         label.setAlignment(QtCore.Qt.AlignCenter)
-                        label.setLayoutDirection(QtCore.Qt.RightToLeft)
+                        label.setLayoutDirection(QtCore.Qt.LeftToRight)
                         label.setWordWrap(True)
 
                     def position_notice(*args):
