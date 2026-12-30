@@ -1107,6 +1107,26 @@ def thread1():
                 grid.setColumnStretch(4, 1)
                 for slot in range(1, 11):
                     self.refresh_program(slot)
+                self.voltage_banner = QtWidgets.QFrame(self.tab1)
+                self.voltage_banner.setObjectName("voltageBanner")
+                self.voltage_banner.setStyleSheet(
+                    "#voltageBanner {background: #b51426; border-radius: 14px;}"
+                    "#voltageBanner QLabel {color: white; background: transparent;}"
+                    "#voltageBanner QPushButton {background: white; color: #971121;"
+                    "font: bold 16pt Tahoma; padding: 6px 26px; border-radius: 6px;}")
+                banner_layout = QtWidgets.QVBoxLayout(self.voltage_banner)
+                banner_layout.setContentsMargins(26, 18, 26, 18)
+                banner_layout.setSpacing(14)
+                message = QtWidgets.QLabel("Voltage out of range")
+                title_font = QtGui.QFont("Tahoma")
+                title_font.setPixelSize(max(26, int(42 * self.winx_pro)))
+                title_font.setBold(True)
+                message.setFont(title_font)
+                banner_layout.addWidget(message, 0, QtCore.Qt.AlignCenter)
+                cancel = QtWidgets.QPushButton("Cancel")
+                cancel.clicked.connect(self.voltage_banner.hide)
+                banner_layout.addWidget(cancel, 0, QtCore.Qt.AlignCenter)
+                self.voltage_banner.hide()
                 self.setup_warning = QtWidgets.QMessageBox(self.tabWidget)
                 self.setup_warning.setIcon(QtWidgets.QMessageBox.Warning)
                 self.setup_warning.setWindowTitle("Invalid setup")
@@ -1197,9 +1217,9 @@ def thread1():
             def reset_readings(self):
                 self.P_min_220 = self.vrms_trimmed = None
                 self.update_status_2label(0)
-                self.show_ranges()
 
-            def show_ranges(self):
+            def show_ranges(self, final=False):
+                self.voltage_banner.hide()
                 limits = self.setup_limits or {}
                 for label, low, high, value, unit in (
                     (self.label_presu, "mink", "maxk", self.P_min_220, "W"),
@@ -1210,8 +1230,23 @@ def thread1():
                         text = f"{limits[low]} < {reading} < {limits[high]} {unit}"
                     else:
                         text = f"{reading} {unit} (No limits)"
-                    label.setText(text)
                     label.setToolTip(text)
+                    failed = (final and limits and value is not None and math.isfinite(value)
+                              and not limits[low] < value < limits[high])
+                    if failed:
+                        label.setTextFormat(QtCore.Qt.RichText)
+                        label.setText(
+                            f'{limits[low]} &lt; <span style="background-color:#c51024;'
+                            f'color:white;font-weight:bold;">{reading}</span> &lt; {limits[high]} {unit}')
+                        if low == "vmin":
+                            banner = self.voltage_banner
+                            banner.adjustSize()
+                            banner.move(self.tab1.rect().center() - banner.rect().center())
+                            banner.show()
+                            banner.raise_()
+                    else:
+                        label.setTextFormat(QtCore.Qt.PlainText)
+                        label.setText(text)
 
             def ranges_ok(self):
                 limits = self.setup_limits
@@ -1225,6 +1260,7 @@ def thread1():
                 self.settings_button.setEnabled(not locked)
 
             def update_status_2label(self, value):
+                self.show_ranges(final=value != 0)
                 if value == 0:
                     self.status_2lbl.setText(" ")
                     self.status_2lbl.setStyleSheet("background-color: white; color: white; font-weight: bold;")
